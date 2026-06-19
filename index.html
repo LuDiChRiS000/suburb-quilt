@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Victoria Suburb Quilt</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  html, body { margin:0; height:100%; font-family: ui-sans-serif, system-ui, sans-serif; }
+  #map { height:100%; width:100%; background:#1a1d24; }
+  .label {
+    position:absolute; top:14px; left:14px; z-index:1000;
+    background:rgba(26,29,36,0.9); color:#f4f1ea; padding:10px 16px;
+    border-radius:8px; font-size:14px; pointer-events:none;
+    box-shadow:0 2px 12px rgba(0,0,0,0.4); letter-spacing:0.3px;
+  }
+  .label b { font-weight:600; }
+  .toggle {
+    position:absolute; top:14px; right:14px; z-index:1000;
+    background:rgba(26,29,36,0.9); color:#f4f1ea; padding:8px 14px;
+    border-radius:8px; font-size:13px; cursor:pointer; user-select:none;
+    box-shadow:0 2px 12px rgba(0,0,0,0.4);
+  }
+  .search {
+    position:absolute; top:56px; left:14px; z-index:1000; width:220px;
+    background:rgba(26,29,36,0.9); color:#f4f1ea; border:none; outline:none;
+    padding:9px 14px; border-radius:8px; font-size:13px; font-family:inherit;
+    box-shadow:0 2px 12px rgba(0,0,0,0.4);
+  }
+  .search::placeholder { color:#8a90a0; }
+  .autocomplete {
+    position:absolute; top:90px; left:14px; z-index:1001; width:248px;
+    max-height:260px; overflow-y:auto; display:none;
+    background:rgba(26,29,36,0.97); border-radius:8px;
+    box-shadow:0 4px 16px rgba(0,0,0,0.5);
+  }
+  .autocomplete.open { display:block; }
+  .ac-item {
+    padding:8px 14px; font-size:13px; color:#f4f1ea; cursor:pointer;
+    border-bottom:1px solid rgba(255,255,255,0.06);
+  }
+  .ac-item:last-child { border-bottom:none; }
+  .ac-item.active, .ac-item:hover { background:rgba(244,241,234,0.14); }
+  .ac-item b { color:#ffd27a; font-weight:700; }
+  .opacity-ctrl {
+    position:absolute; bottom:18px; left:14px; z-index:1000;
+    background:rgba(26,29,36,0.9); color:#f4f1ea; padding:10px 14px;
+    border-radius:8px; font-size:12px; box-shadow:0 2px 12px rgba(0,0,0,0.4);
+    display:flex; align-items:center; gap:10px; user-select:none;
+  }
+  .opacity-ctrl input[type=range] { width:130px; accent-color:#ffd27a; cursor:pointer; }
+  .opacity-ctrl span { min-width:34px; text-align:right; font-variant-numeric:tabular-nums; }
+  .suburb-name {
+    background:none; border:none; box-shadow:none;
+    color:#1a1d24; font-size:11px; font-weight:600; text-align:center;
+    text-shadow:0 0 3px rgba(255,255,255,0.9), 0 0 3px rgba(255,255,255,0.9);
+    white-space:nowrap; pointer-events:none; line-height:1;
+  }
+  .leaflet-tooltip.suburb-name:before { display:none; }
+  .status {
+    position:absolute; inset:0; z-index:1500; display:flex;
+    align-items:center; justify-content:center; text-align:center;
+    background:#1a1d24; color:#f4f1ea; font-size:15px; padding:24px;
+    transition:opacity 0.4s; line-height:1.6;
+  }
+  .status.hidden { opacity:0; pointer-events:none; }
+  .status.error { color:#ff9a8a; }
+  .status code { background:rgba(255,255,255,0.1); padding:2px 6px; border-radius:4px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="label" id="readout">Loading…</div>
+<div class="toggle" id="toggle">Hide street map</div>
+<input id="search" class="search" type="text" placeholder="Search suburb..." autocomplete="off" />
+<div class="autocomplete" id="autocomplete"></div>
+<div class="opacity-ctrl">
+  Fill opacity
+  <input type="range" id="opacity" min="0" max="100" value="78" />
+  <span id="opacityVal">78%</span>
+</div>
+<div class="status" id="status">Loading Victorian suburbs…<br><small>(first load of the 12MB file takes a moment)</small></div>
+
+<script>
+const DATA_URL   = "victoria-suburbs.geojson";
+const NAME_FIELD = "SAL_NAME21";
+const LABEL_MIN_ZOOM = 12;   // suburb names appear at this zoom and closer
+
+let fillOpacity = 0.78;   // controlled by the opacity slider
+function hashHue(s){ let h=0; for(let i=0;i<s.length;i++) h=(h*31+s.charCodeAt(i))%360; return h; }
+function baseStyle(f){ const h=hashHue(f.properties[NAME_FIELD]||"x");
+  return {fillColor:`hsl(${h},55%,60%)`,fillOpacity:fillOpacity,color:"#1a1d24",weight:1}; }
+function hoverStyle(f){ const h=hashHue(f.properties[NAME_FIELD]||"x");
+  return {fillColor:`hsl(${h},85%,50%)`,fillOpacity:Math.min(1,fillOpacity+0.17),color:"#f4f1ea",weight:2.5}; }
+
+const map=L.map("map",{zoomControl:true,preferCanvas:true}).setView([-37.0,145.0],7);
+const streets=L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",{
+  attribution:"&copy; OpenStreetMap, &copy; CARTO",maxZoom:19}).addTo(map);
+
+const readout=document.getElementById("readout");
+const statusEl=document.getElementById("status");
+const searchEl=document.getElementById("search");
+const featureIndex=new Map();
+const nameList=[];          // sorted display names for autocomplete
+const labelMarkers=[];
+let layer=null;
+
+function polygonCentroid(ring){
+  let area=0,cx=0,cy=0;
+  for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+    const xi=ring[i].lng,yi=ring[i].lat,xj=ring[j].lng,yj=ring[j].lat;
+    const f=xi*yj-xj*yi; area+=f; cx+=(xi+xj)*f; cy+=(yi+yj)*f;
+  }
+  if(area===0){ let sx=0,sy=0; ring.forEach(p=>{sx+=p.lng;sy+=p.lat;});
+    return L.latLng(sy/ring.length,sx/ring.length); }
+  area*=0.5; return L.latLng(cy/(6*area),cx/(6*area));
+}
+
+function onEachFeature(feature,lyr){
+  const name=feature.properties[NAME_FIELD]||"Unknown";
+  featureIndex.set(name.toLowerCase(),{lyr,name});
+  lyr.on({
+    mouseover:e=>{ e.target.setStyle(hoverStyle(feature)); e.target.bringToFront();
+                   readout.innerHTML=`<b>${name}</b>`; },
+    mouseout: e=>{ layer.resetStyle(e.target); readout.innerHTML="Hover a suburb"; },
+    click:    ()=> map.fitBounds(lyr.getBounds(),{padding:[40,40]})
+  });
+  let ll=lyr.getLatLngs();
+  if(Array.isArray(ll[0])&&Array.isArray(ll[0][0])){
+    let best=ll[0][0],bl=0;
+    ll.forEach(poly=>{ const ring=Array.isArray(poly[0])?poly[0]:poly;
+      if(ring.length>bl){bl=ring.length;best=ring;} });
+    ll=best;
+  } else if(Array.isArray(ll[0])){ ll=ll[0]; }
+  const c=polygonCentroid(ll);
+  const tt=L.tooltip({permanent:true,direction:"center",className:"suburb-name",opacity:1})
+    .setLatLng(c).setContent(name);
+  labelMarkers.push({tooltip:tt,bounds:lyr.getBounds(),shown:false});
+}
+
+fetch(DATA_URL)
+  .then(r=>{ if(!r.ok) throw new Error(`HTTP ${r.status} — file not found?`); return r.json(); })
+  .then(data=>{
+    layer=L.geoJSON(data,{style:baseStyle,onEachFeature}).addTo(map);
+    for(const {name} of featureIndex.values()) nameList.push(name);
+    nameList.sort((a,b)=>a.localeCompare(b));
+    map.fitBounds(layer.getBounds(),{padding:[20,20]});
+    readout.innerHTML="Hover a suburb";
+    statusEl.classList.add("hidden");
+    updateLabels();
+  })
+  .catch(err=>{
+    statusEl.classList.add("error");
+    statusEl.innerHTML=`Couldn't load <b>${DATA_URL}</b>.<br>${err.message}<br><br>`+
+      `Make sure <code>${DATA_URL}</code> sits in the same folder as this page.`;
+  });
+
+function updateLabels(){
+  if(!layer) return;
+  const show=map.getZoom()>=LABEL_MIN_ZOOM, b=map.getBounds();
+  labelMarkers.forEach(o=>{
+    if(show&&b.intersects(o.bounds)){ if(!o.shown){o.tooltip.addTo(map);o.shown=true;} }
+    else if(o.shown){ map.removeLayer(o.tooltip); o.shown=false; }
+  });
+}
+map.on("zoomend moveend",updateLabels);
+
+// ---- search + autocomplete ------------------------------------------------
+const acEl=document.getElementById("autocomplete");
+let suggestions=[], activeIdx=-1;
+
+function goToSuburb(name){
+  const entry=featureIndex.get(name.toLowerCase());
+  if(!entry) return;
+  map.fitBounds(entry.lyr.getBounds(),{padding:[60,60]});
+  entry.lyr.fire("mouseover");
+  setTimeout(()=>entry.lyr.fire("mouseout"),1800);
+}
+
+function renderSuggestions(){
+  if(!suggestions.length){ acEl.classList.remove("open"); acEl.innerHTML=""; return; }
+  const q=searchEl.value.trim();
+  acEl.innerHTML=suggestions.map((n,i)=>{
+    // bold the matched prefix
+    const html = n.toLowerCase().startsWith(q.toLowerCase())
+      ? `<b>${n.slice(0,q.length)}</b>${n.slice(q.length)}` : n;
+    return `<div class="ac-item${i===activeIdx?' active':''}" data-name="${n.replace(/"/g,'&quot;')}">${html}</div>`;
+  }).join("");
+  acEl.classList.add("open");
+}
+
+function updateSuggestions(){
+  const q=searchEl.value.trim().toLowerCase();
+  activeIdx=-1;
+  if(q.length<1){ suggestions=[]; renderSuggestions(); return; }
+  const starts=[], contains=[];
+  for(const n of nameList){
+    const ln=n.toLowerCase();
+    if(ln.startsWith(q)) starts.push(n);
+    else if(ln.includes(q)) contains.push(n);
+    if(starts.length>=8) break;
+  }
+  suggestions=starts.concat(contains).slice(0,8);
+  renderSuggestions();
+}
+
+searchEl.addEventListener("input", updateSuggestions);
+
+searchEl.addEventListener("keydown",e=>{
+  if(e.key==="ArrowDown"){ e.preventDefault();
+    if(suggestions.length){ activeIdx=(activeIdx+1)%suggestions.length; renderSuggestions(); } }
+  else if(e.key==="ArrowUp"){ e.preventDefault();
+    if(suggestions.length){ activeIdx=(activeIdx-1+suggestions.length)%suggestions.length; renderSuggestions(); } }
+  else if(e.key==="Enter"){ e.preventDefault();
+    const pick = activeIdx>=0 ? suggestions[activeIdx] : suggestions[0];
+    if(pick){ searchEl.value=pick; goToSuburb(pick); }
+    else readout.innerHTML=`<b>No match</b> for "${searchEl.value.trim()}"`;
+    suggestions=[]; renderSuggestions(); }
+  else if(e.key==="Escape"){ suggestions=[]; renderSuggestions(); searchEl.blur(); }
+});
+
+acEl.addEventListener("mousedown",e=>{   // mousedown beats input blur
+  const item=e.target.closest(".ac-item"); if(!item) return;
+  const name=item.getAttribute("data-name");
+  searchEl.value=name; goToSuburb(name);
+  suggestions=[]; renderSuggestions();
+});
+
+document.addEventListener("click",e=>{
+  if(e.target!==searchEl && !acEl.contains(e.target)){ acEl.classList.remove("open"); }
+});
+
+// ---- opacity slider -------------------------------------------------------
+const opacityEl=document.getElementById("opacity");
+const opacityVal=document.getElementById("opacityVal");
+opacityEl.addEventListener("input",()=>{
+  fillOpacity=opacityEl.value/100;
+  opacityVal.textContent=opacityEl.value+"%";
+  if(layer) layer.setStyle(f=>baseStyle(f));   // restyle all suburbs live
+});
+
+let streetsOn=true;
+document.getElementById("toggle").addEventListener("click",e=>{
+  streetsOn=!streetsOn;
+  if(streetsOn){ map.addLayer(streets); e.target.textContent="Hide street map"; }
+  else{ map.removeLayer(streets); e.target.textContent="Show street map"; }
+});
+</script>
+</body>
+</html>
