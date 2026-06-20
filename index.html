@@ -51,6 +51,16 @@
   }
   .opacity-ctrl input[type=range] { width:130px; accent-color:#ffd27a; cursor:pointer; }
   .opacity-ctrl span { min-width:34px; text-align:right; font-variant-numeric:tabular-nums; }
+  .mode-ctrl {
+    position:absolute; bottom:60px; left:14px; z-index:1000;
+    display:flex; flex-direction:column; gap:6px;
+  }
+  .mode-btn {
+    background:rgba(26,29,36,0.9); color:#f4f1ea; border:1px solid rgba(255,255,255,0.15);
+    padding:7px 12px; border-radius:8px; font-size:12px; font-family:inherit;
+    cursor:pointer; text-align:left; box-shadow:0 2px 12px rgba(0,0,0,0.4);
+  }
+  .mode-btn.active { background:#ffd27a; color:#1a1d24; border-color:#ffd27a; font-weight:600; }
   .suburb-name {
     background:none; border:none; box-shadow:none;
     color:#1a1d24; font-size:11px; font-weight:600; text-align:center;
@@ -104,6 +114,10 @@
   <input type="range" id="opacity" min="0" max="100" value="78" />
   <span id="opacityVal">78%</span>
 </div>
+<div class="mode-ctrl">
+  <button id="colourToggle" class="mode-btn" title="Switch suburb colours between per-suburb and per-council">Colour: by suburb</button>
+  <button id="bordersToggle" class="mode-btn" title="Show or hide council boundary lines">Council borders: off</button>
+</div>
 <div class="status" id="status">Loading suburbs…<br><small>(larger states take a moment to download)</small></div>
 
 <script>
@@ -114,10 +128,12 @@ const LABEL_MIN_ZOOM = 12;   // suburb names appear at this zoom and closer
 let suggestions=[], activeIdx=-1;
 
 let fillOpacity = 0.78;   // controlled by the opacity slider
+let colourBy = "suburb";  // "suburb" or "council"
 function hashHue(s){ let h=0; for(let i=0;i<s.length;i++) h=(h*31+s.charCodeAt(i))%360; return h; }
-function baseStyle(f){ const h=hashHue(f.properties[NAME_FIELD]||"x");
+function colourKey(f){ return colourBy==="council" ? (f.properties.LGA||"x") : (f.properties[NAME_FIELD]||"x"); }
+function baseStyle(f){ const h=hashHue(colourKey(f));
   return {fillColor:`hsl(${h},55%,60%)`,fillOpacity:fillOpacity,color:"#1a1d24",weight:1}; }
-function hoverStyle(f){ const h=hashHue(f.properties[NAME_FIELD]||"x");
+function hoverStyle(f){ const h=hashHue(colourKey(f));
   return {fillColor:`hsl(${h},85%,50%)`,fillOpacity:Math.min(1,fillOpacity+0.17),color:"#f4f1ea",weight:2.5}; }
 
 const map=L.map("map",{zoomControl:true,preferCanvas:true}).setView([-37.0,145.0],7);
@@ -131,6 +147,9 @@ const featureIndex=new Map();
 const nameList=[];          // sorted display names for autocomplete
 const labelMarkers=[];
 let layer=null;
+let councilLayer=null;
+let showCouncilBorders=false;
+let currentCouncilUrl=null;
 
 function polygonCentroid(ring){
   let area=0,cx=0,cy=0;
@@ -145,10 +164,13 @@ function polygonCentroid(ring){
 
 function onEachFeature(feature,lyr){
   const name=feature.properties[NAME_FIELD]||"Unknown";
+  const council=feature.properties.LGA;
+  const readoutHtml = council && council!=="Unknown"
+    ? `<b>${name}</b> <span style="opacity:.7">— ${council}</span>` : `<b>${name}</b>`;
   featureIndex.set(name.toLowerCase(),{lyr,name});
   lyr.on({
     mouseover:e=>{ e.target.setStyle(hoverStyle(feature)); e.target.bringToFront();
-                   readout.innerHTML=`<b>${name}</b>`; },
+                   readout.innerHTML=readoutHtml; },
     mouseout: e=>{ layer.resetStyle(e.target); readout.innerHTML="Hover a suburb"; },
     click:    ()=> map.fitBounds(lyr.getBounds(),{padding:[40,40]})
   });
@@ -174,10 +196,12 @@ function clearCurrent(){
   suggestions=[]; activeIdx=-1;
   if(typeof renderSuggestions==="function") renderSuggestions();
   searchEl.value="";
+  if(councilLayer){ map.removeLayer(councilLayer); councilLayer=null; }
 }
 
 function loadState(url, center, zoom){
   clearCurrent();
+  currentCouncilUrl = url.replace("-suburbs.geojson","-councils.geojson");
   statusEl.classList.remove("hidden","error");
   statusEl.innerHTML="Loading suburbs…<br><small>(larger states take a moment to download)</small>";
   readout.innerHTML="Loading…";
@@ -192,12 +216,28 @@ function loadState(url, center, zoom){
       readout.innerHTML="Hover a suburb";
       statusEl.classList.add("hidden");
       updateLabels();
+      if(showCouncilBorders) loadCouncilBorders();
     })
     .catch(err=>{
       statusEl.classList.add("error");
       statusEl.innerHTML=`Couldn't load <b>${url}</b>.<br>${err.message}<br><br>`+
         `Make sure <code>${url}</code> sits in the same folder as this page.`;
     });
+}
+
+// ---- council border overlay ----------------------------------------------
+function loadCouncilBorders(){
+  if(councilLayer || !currentCouncilUrl) return;
+  fetch(currentCouncilUrl)
+    .then(r=>{ if(!r.ok) throw new Error("not found"); return r.json(); })
+    .then(data=>{
+      councilLayer=L.geoJSON(data,{
+        interactive:false,
+        style:{ color:"#0c0e13", weight:2.5, opacity:0.85, fill:false }
+      });
+      if(showCouncilBorders){ councilLayer.addTo(map); councilLayer.bringToFront(); }
+    })
+    .catch(()=>{ /* councils file optional; ignore if missing */ });
 }
 
 // ---- state dropdown -------------------------------------------------------
@@ -290,6 +330,29 @@ opacityEl.addEventListener("input",()=>{
   fillOpacity=opacityEl.value/100;
   opacityVal.textContent=opacityEl.value+"%";
   if(layer) layer.setStyle(f=>baseStyle(f));   // restyle all suburbs live
+});
+
+// ---- colour mode toggle (by suburb / by council) --------------------------
+const colourToggle=document.getElementById("colourToggle");
+colourToggle.addEventListener("click",()=>{
+  colourBy = colourBy==="suburb" ? "council" : "suburb";
+  colourToggle.textContent = "Colour: by "+colourBy;
+  colourToggle.classList.toggle("active", colourBy==="council");
+  if(layer) layer.setStyle(f=>baseStyle(f));
+});
+
+// ---- council borders toggle ----------------------------------------------
+const bordersToggle=document.getElementById("bordersToggle");
+bordersToggle.addEventListener("click",()=>{
+  showCouncilBorders=!showCouncilBorders;
+  bordersToggle.textContent = "Council borders: "+(showCouncilBorders?"on":"off");
+  bordersToggle.classList.toggle("active", showCouncilBorders);
+  if(showCouncilBorders){
+    if(councilLayer){ councilLayer.addTo(map); councilLayer.bringToFront(); }
+    else loadCouncilBorders();
+  } else if(councilLayer){
+    map.removeLayer(councilLayer);
+  }
 });
 
 let streetsOn=true;

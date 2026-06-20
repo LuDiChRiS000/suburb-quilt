@@ -24,6 +24,7 @@ Australian Bureau of Statistics (ABS) Suburbs and Localities (SAL) dataset.
 | `tas-suburbs.geojson` | Tasmania suburb data. |
 | `nt-suburbs.geojson` | Northern Territory suburb data. |
 | `act-suburbs.geojson` | Australian Capital Territory suburb data. |
+| `victoria-councils.geojson` ... `act-councils.geojson` | Council (LGA) boundary lines for each state, used by the "Council borders" toggle. |
 
 All files must sit in the same folder of the repo. Upload every state file you
 want available in the dropdown; the map only downloads one at a time, when that
@@ -75,6 +76,13 @@ then open `http://localhost:8000/`.
   dropdown. Arrow keys + Enter, or click a suggestion, to zoom to it.
 - **Fill opacity slider** (bottom-left): fade the suburb colours up or down to see
   more or less of the street map beneath.
+- **Colour: by suburb / by council** (bottom-left button): switch between giving
+  every suburb its own colour, or colouring all suburbs in a council the same so
+  each council reads as one patch. Each suburb is assigned to the council it
+  overlaps most (largest-overlap spatial join against the ABS LGA 2025 boundaries).
+- **Council borders: on / off** (bottom-left button): overlay the council (LGA)
+  boundary lines on top of the suburb quilt.
+- The hover readout shows the suburb and its council, e.g. "Elwood — Port Phillip".
 - **Hide/Show street map** (top-right): toggle the background map.
 - **Suburb name labels** appear at the centre of each shape once you zoom in
   (zoom level 12+). Change `LABEL_MIN_ZOOM` in `index.html` to adjust.
@@ -199,6 +207,10 @@ Upload both the new GeoJSON and the edited `index.html`, and Pages republishes.
 
 Suburb boundaries: Australian Bureau of Statistics, Australian Statistical
 Geography Standard (ASGS) Edition 3, Suburbs and Localities (SAL) 2021, GDA2020.
+
+Council boundaries: Australian Bureau of Statistics, Local Government Areas (LGA)
+2025, GDA2020.
+
 ABS data is licensed under Creative Commons Attribution 4.0 International (CC BY 4.0).
 
 Base map tiles: (c) OpenStreetMap contributors, (c) CARTO.
