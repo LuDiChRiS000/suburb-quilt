@@ -16,9 +16,18 @@ Australian Bureau of Statistics (ABS) Suburbs and Localities (SAL) dataset.
 | File | What it is |
 |------|------------|
 | `index.html` | The map page (served automatically by GitHub Pages). |
-| `victoria-suburbs.geojson` | The suburb boundary + name data the map loads. |
+| `victoria-suburbs.geojson` | Victoria suburb data (loaded by default). |
+| `nsw-suburbs.geojson` | New South Wales suburb data. |
+| `qld-suburbs.geojson` | Queensland suburb data. |
+| `sa-suburbs.geojson` | South Australia suburb data. |
+| `wa-suburbs.geojson` | Western Australia suburb data. |
+| `tas-suburbs.geojson` | Tasmania suburb data. |
+| `nt-suburbs.geojson` | Northern Territory suburb data. |
+| `act-suburbs.geojson` | Australian Capital Territory suburb data. |
 
-Both must stay in the same folder of the repo.
+All files must sit in the same folder of the repo. Upload every state file you
+want available in the dropdown; the map only downloads one at a time, when that
+state is chosen, so having all eight in the repo costs nothing at view time.
 
 ---
 
@@ -58,7 +67,10 @@ then open `http://localhost:8000/`.
 
 ## Using the map
 
-- **Hover** a suburb to highlight it; its name shows top-left.
+- **State dropdown** (top-left): switch between states and territories. The chosen
+  state's suburbs download on selection (larger states take a moment the first
+  time), and the map recentres on that state.
+- **Hover** a suburb to highlight it; its name shows top-centre.
 - **Search box** (top-left): start typing and matching suburbs appear in a
   dropdown. Arrow keys + Enter, or click a suggestion, to zoom to it.
 - **Fill opacity slider** (bottom-left): fade the suburb colours up or down to see
